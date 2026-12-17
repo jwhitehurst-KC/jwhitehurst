@@ -1,0 +1,66 @@
+server: hhsaw
+database: hhs_analytics_workspace
+ems_schema: ems_named
+ems_data_table: gold_data
+ems_link_table: id_linkage
+noharms_schema: noharms
+noharms_link_table: id_linkage
+death_stat_schema: death
+death_stat_table: stage_stat
+death_names_schema: death_named
+death_names_table: stage_names
+cass_schema: ems_named
+cass_list_table: CASS
+cass_list_vars:
+    CASSID: FLOAT
+    ArrDate: DATE
+    CallPickupTimeHour: VARCHAR(255)
+    CallPickupTimeMinute: VARCHAR(255)
+    CallPickupTimeSecond: VARCHAR(255)
+    DispatchIncidentNumber: VARCHAR(255)
+    IncidentAddress: VARCHAR(255)
+    IncidentAddressCity: VARCHAR(255)
+    IncidentAddressZip: VARCHAR(255)
+    FirstArrivingBLSIncidentNumber: VARCHAR(255)
+    FirstArrivingBLSESOPCRID: VARCHAR(255)
+    OtherRespondingBLSIncidentNumber1: VARCHAR(255)
+    OtherRespondingBLSESOPCRID1: VARCHAR(255)
+    OtherRespondingBLSIncidentNumber2: VARCHAR(255)
+    OtherRespondingBLSESOPCRID2: VARCHAR(255)
+    FirstArrivingALSIncidentNumber: VARCHAR(255)
+    FirstArrivingALSESOPCRID: VARCHAR(255)
+    OtherRespondingALSIncidentNumber1: VARCHAR(255)
+    OtherRespondingALSESOPCRID1: VARCHAR(255)
+    LastName: VARCHAR(255)
+    FirstName: VARCHAR(255)
+    DateOfBirth: DATE
+    BirthMonth: VARCHAR(255)
+    BirthDay: VARCHAR(255)
+    BirthYear: VARCHAR(255)
+    AgeCombined: VARCHAR(255)
+    sexCombined: VARCHAR(255)
+cass_link_table: CASS_link
+cass_link_vars:
+    CASSID: FLOAT
+    ArrDate: DATE
+    source_column: VARCHAR(255)
+    source_id: VARCHAR(255) COLLATE SQL_Latin1_General_CP1_CS_AS
+    ems_hash_id: CHAR(32)
+    death_id: VARCHAR(20)
+    noharms_id: VARCHAR(255)
+    link_datetime: DATETIME
+cass_death_table: CASS_death
+cass_death_vars:
+    CASSID: FLOAT
+    state_file_number: VARCHAR(20)
+    social_security_number: VARCHAR(10)
+    date_of_death: DATE
+    age: SMALLINT
+    age_type: SMALLINT
+    sex: VARCHAR(1)
+    place_of_death_type: SMALLINT
+    autopsy: VARCHAR(1)
+    autopsy_available: VARCHAR(1)
+    underlying_cod_code: VARCHAR(4)
+    date_of_birth: DATE
+    death_county_wa_code: VARCHAR(2)

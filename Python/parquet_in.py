@@ -1,20 +1,30 @@
-import time
-
+import pyodbc
 import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pp
-from mssql_python import connect
+import time
 
-SQL_CONNECTION_STRING="Server=kcitazrhpasqlprp16.azds.kingcounty.gov;Database=hhs_analytics_workspace;Encrypt=yes;TrustServerCertificate=yes;Authentication=ActiveDirectoryInteractive"
+conn_str = (
+        f"Driver=ODBC Driver 17 for SQL Server;"
+        f"Server=kcitazrhpasqlprp16.azds.kingcounty.gov;"
+        f"Database=hhs_analytics_workspace;"
+        f"Authentication=ActiveDirectoryIntegrated;"
+        "Encrypt=yes;"
+        "TrustServerCertificate=yes;"
+    )
 
-conn = connect(SQL_CONNECTION_STRING)
+conn = pyodbc.connect(conn_str)
 
 cursor = conn.cursor()
 
-l_fp = 'C:/Users/DCASEY.KC/local_documents/sql_up_test.parquet'
-w_fp = 'C:/Users/DCASEY.KC/local_documents/sql_up_test_wide.parquet'
-long = pp.ParquetFile(l_fp)
-wide = pp.ParquetFile(w_fp)
+filename = '//dphcifs/APDE-CDIP/Mcaid-Mcare/testing/test/test_1.parquet'
+parq = pp.ParquetFile(filename)
+tn = '[jwhitehurst].[parquet_r_ref_apcd_provider]'
+s1 = time.perf_counter()
+cursor.bulkcopy_arrow(tn, parq.iter_batches(), timeout=60*60*3)
+e1 = time.perf_counter()
+(e1 - s1) / 60
+
 
 # Function from google
 def parquet_to_mssql_create_table(parquet_path: str, table_name: str) -> str:
@@ -68,25 +78,21 @@ def parquet_to_mssql_create_table(parquet_path: str, table_name: str) -> str:
     
     return create_table_command
 
-tabs = ['long_1', 'long_2', 'wide_1', 'wide_2']
 
-# create the columns
-for t in tabs:
-    if t in ['long_1', 'long_2']:
-        fp = l_fp
-    else:
-        fp = w_fp
-    
-    tn = '[dcasey].[test_py_up_' + t +']'
+tn = '[jwhitehurst].[parquet_r_ref_apcd_provider]'
 
-    drop = 'drop table if exists ' + tn
-    create_tab = parquet_to_mssql_create_table(fp, tn)
-    cursor.execute(drop).execute(create_tab).commit()
+#drop = 'drop table if exists ' + tn
+#create_tab = parquet_to_mssql_create_table(fp, tn)
+#cursor.execute(drop).execute(create_tab).commit()
 
 # Upload long
 s1 = time.perf_counter()
-cursor.bulkcopy_arrow('[dcasey].[test_py_up_' + 'long_1' +']', long.iter_batches(), timeout=60*60*3)
+cursor.bulkcopy_arrow(tn, long.iter_batches(), timeout=60*60*3)
 e1 = time.perf_counter()
+(e1 - s1) / 60
+
+
+###############################################################
 
 # Upload wide
 s2 = time.perf_counter()

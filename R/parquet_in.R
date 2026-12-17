@@ -22,7 +22,7 @@ start_time <- Sys.time()
 
 parquet_dir <- "//dphcifs/APDE-CDIP/Mcaid-Mcare/testing/v2_hhsaw"   # directory
 schema_name <- "jwhitehurst"                        # schema for destination table
-table_name  <- "final_apcd_elig_month"            # destination table name
+table_name  <- "parquet_test_r"            # destination table name
 
 cli_blue <- function(msg) cli::cli_inform(cli::col_blue(msg))
 

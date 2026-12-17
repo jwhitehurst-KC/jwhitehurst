@@ -4,6 +4,8 @@ from datetime import datetime
 
 import pandas as pd
 import psutil
+import pyarrow as pa
+import pyarrow.compute as pc
 import pyarrow.parquet as pq
 from mssql_python import connect
 from tqdm import tqdm
@@ -16,11 +18,11 @@ DRIVER = '{ODBC Driver 17 for SQL Server}'
 
 TARGET_FILE_GB = 2
 TARGET_FILE_BYTES = int(TARGET_FILE_GB * 1024 * 1024 * 1024)
-BATCH_DATE = "20261001"
+BATCH_DATE = "20261207"
 
 # Parquet compression options: "snappy", "zstd", "gzip", "brotli", "lz4"
-PARQUET_COMPRESSION = "zstd"          # Recommended for SQL workloads
-USE_DICTIONARY_ENCODING = True        # Better compression for string/categorical data
+PARQUET_COMPRESSION = "snappy"          # snappy is working better than zstd
+USE_DICTIONARY_ENCODING = True        
 
 
 # ============================================================
@@ -54,12 +56,11 @@ print(start_dt.strftime("%H:%M:%S") + ": Start Export!")
 # Input table list
 # ============================================================
 data = {
-    "db_name": ["hhs_analytics_workspace", "inthealth_edw"],
-    "schema_name": ["claims", "stg_claims"],
-    "table_name": ["final_apcd_elig_month", "stage_apcd_elig_month"],
+    "db_name": ["hhs_analytics_workspace"],
+    "schema_name": ["claims"],
+    "table_name": ["ref_apcd_provider"],
     "export_dir": [
-        "//dphcifs/APDE-CDIP/Mcaid-Mcare/testing/v2_hhsaw/",
-        "//dphcifs/APDE-CDIP/Mcaid-Mcare/testing/v2_synapse/"
+        "//dphcifs/APDE-CDIP/Mcaid-Mcare/testing/test/",
     ]
 }
 df = pd.DataFrame(data)
@@ -82,6 +83,54 @@ for _, row in df.iterrows():
     conn = connect(conn_str)
     conn.autocommit = True
     cursor = conn.cursor()
+
+    # Get SQL column types
+    schema_rows = cursor.execute(f"""
+        SELECT
+            COLUMN_NAME,
+            DATA_TYPE
+        FROM INFORMATION_SCHEMA.COLUMNS
+        WHERE TABLE_SCHEMA = '{row["schema_name"]}'
+        AND TABLE_NAME = '{row["table_name"]}'
+        ORDER BY ORDINAL_POSITION
+    """).fetchall()
+
+    sql_to_arrow = {
+        "bigint": pa.int64(),
+        "int": pa.int32(),
+        "smallint": pa.int16(),
+        "tinyint": pa.int8(),
+        "bit": pa.bool_(),
+        "float": pa.float64(),
+        "real": pa.float32(),
+        "varchar": pa.string(),
+        "nvarchar": pa.string(),
+        "char": pa.string(),
+        "nchar": pa.string(),
+        "text": pa.string(),
+        "date": pa.date32(),
+        "datetime": pa.timestamp("us"),
+        "datetime2": pa.timestamp("us"),
+        "smalldatetime": pa.timestamp("us"),
+        "datetimeoffset": pa.timestamp("us"),
+    }
+
+    target_fields = []
+
+    for col_name, sql_type in schema_rows:
+        sql_type = sql_type.lower()
+
+        if sql_type in sql_to_arrow:
+            target_fields.append(
+                pa.field(
+                    col_name,
+                    sql_to_arrow[sql_type],
+                    nullable=True
+                )
+            )
+
+    target_schema = pa.schema(target_fields)
+
 
     # Count rows for progress bar
     nrow = cursor.execute(
@@ -111,8 +160,8 @@ for _, row in df.iterrows():
     pbar = tqdm(total=nrow, unit="rows", desc=row["table_name"])
 
     def start_new_file(file_index):
-        file_name = f"{row['table_name']}.{str(file_index).zfill(3)}_{BATCH_DATE}.parquet"
-        file_path = os.path.join(row['export_dir'], file_name)
+        file_name = f"{row['table_name']}.{str(file_index).zfill(3)}_{BATCH_DATE}.parquet"  # noqa: B023
+        file_path = os.path.join(row['export_dir'], file_name)  # noqa: B023
         print(f"\nStarting new file: {file_name}")
         return file_path, 0  # reset bytes_written
 
@@ -121,19 +170,55 @@ for _, row in df.iterrows():
     file_index += 1
 
     # Stream batches
-    for batch in reader:
+    
+    for batch_num, batch in enumerate(reader):
+
+        table = pa.Table.from_batches([batch])
+
+        # Print source schema only once
+        if batch_num == 0:
+            print("\nSource Arrow Schema:")
+            print(table.schema)
+
+        # Force SQL types from SQL metadata
+        casted_arrays = []
+
+        for field in target_schema:
+            arr = table[field.name]
+
+            try:
+                arr = pc.cast(
+                    arr,
+                    target_type=field.type,
+                    safe=False
+                )
+            except Exception as e:
+                print(
+                    f"Failed casting column "
+                    f"{field.name} "
+                    f"from {arr.type} "
+                    f"to {field.type}"
+                )
+                raise
+
+            casted_arrays.append(arr)
+
+        table = pa.Table.from_arrays(
+            casted_arrays,
+            schema=target_schema
+        )
 
         # Writer lazy init on first batch
         if current_writer is None:
             current_writer = pq.ParquetWriter(
                 current_file_path,
-                batch.schema,
+                target_schema,
                 compression=PARQUET_COMPRESSION,
                 use_dictionary=USE_DICTIONARY_ENCODING
             )
 
-        current_writer.write_batch(batch)
-        pbar.update(batch.num_rows)
+        current_writer.write_table(table)
+        pbar.update(table.num_rows)
         
         # Check actual file size on disk
         actual_size = os.path.getsize(current_file_path)
@@ -165,3 +250,5 @@ hours, minutes = divmod(total_minutes, 60)
 
 print("\n" + end_dt.strftime("%H:%M:%S") + ": Done!")
 print(f"Total Duration: {hours} hour(s) and {minutes} minute(s).")
+
+

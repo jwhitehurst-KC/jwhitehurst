@@ -1,44 +1,77 @@
-import mssql_python  # Ensure you run: pip install mssql-python pyarrow
-import pyarrow.parquet as pq
+from mssql_python import connect
+import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pp
+import time
 
-# 1. Standard on-premises connection string
-# Change port 1433 if your instance uses a custom port or a named instance.
-CONN_STR = (
-    "Server=YOUR_SERVER_NAME,1433;"
-    "Database=YourDatabaseName;"
-    "UID=your_sql_username;"
-    "PWD=your_sql_password;"
-    "Encrypt=yes;"                  # Highly recommended even on-premises
-    "TrustServerCertificate=yes;"   # Skips strict chain validation for self-signed on-prem certs
-)
+import math
+from datetime import datetime
 
-CONN_STR ="Server=kcitazrhpasqlprp16.azds.kingcounty.gov;Database=inthealth_edw;Encrypt=yes;TrustServerCertificate=yes;Authentication=ActiveDirectoryInteractive"
+SQL_CONNECTION_STRING="Server=kcitazrhpasqlprp16.azds.kingcounty.gov;Database=hhs_analytics_workspace;Encrypt=yes;TrustServerCertificate=yes;Authentication=ActiveDirectoryInteractive"
 
-# 2. Establish connection
-conn = mssql_python.connect(CONN_STR)
-
-# Note: bulkcopy_arrow handles its own transaction stream, 
-# so autocommit must be True, or the destination table must already exist and be committed.
-conn.autocommit = True
+conn = connect(SQL_CONNECTION_STRING)
 cursor = conn.cursor()
 
+# source: stg_claims.apcd_claim_pharmacy
+## How many rows?
+nrow = cursor.execute('select count(*) as N from claims.ref_apcd_provider').fetchall()
+nrow = nrow[0][0]
+num_rows_per_file = nrow
 
-# 3. Stream the parquet file using a RecordBatchReader
-# Using 'iter_batches' ensures you don't even pull entire row groups into RAM.
-parquet_file = pq.ParquetFile("large_on_prem_data.parquet")
+# Open the connection as an arrow stream
+cursor.execute('select * from claims.ref_apcd_provider')
+reader = cursor.arrow_reader(batch_size = num_rows_per_file)
 
-# Process in chunks of 50,000 rows at a time
-batch_reader = parquet_file.iter_batches(batch_size=50000)
+iter = 1
+print(datetime.now().strftime("%H:%M:%S"))
+for batch in reader:
+    start = time.perf_counter()
+    print('Starting iteration ' + str(iter) + ' at ' + datetime.now().strftime("%H:%M:%S"))
+    out = "//dphcifs/APDE-CDIP/Mcaid-Mcare/testing/test/test_" + str(iter) + ".parquet"
+    writer = pp.ParquetWriter(out, batch.schema)
+    writer.write_batch(batch)
+    writer.close()
+    end = time.perf_counter()
+    print('End iteration ' + str(iter) + ' at ' + datetime.now().strftime("%H:%M:%S") + " | Elapsed time = " + str(round(end-start)/60))
+    iter = iter + 1
 
-print("Streaming Parquet data into on-premises SQL Server...")
+print('Done!')
 
-for batch in batch_reader:
-    # Streams the raw Arrow buffer directly into TDS bulk load packets in the native C++ layer
-    cursor.bulkcopy_arrow(
-        table_name="dbo.TargetTable",
-        arrow_data=batch
-    )
 
-print("Upload complete!")
+
+from mssql_python import connect
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+# 1. Establish the connection
+SQL_CONNECTION_STRING="Server=kcitazrhpasqlprp16.azds.kingcounty.gov;Database=hhs_analytics_workspace;Encrypt=yes;TrustServerCertificate=yes;Authentication=ActiveDirectoryInteractive"
+
+conn = connect(SQL_CONNECTION_STRING)
+cursor = conn.cursor()
+
+# 2. Execute the query
+query = "SELECT * FROM claims.ref_apcd_provider"
+cursor.execute(query)
+
+# 3. Fetch all rows and extract column names
+rows = cursor.fetchall()
+columns = [column[0] for column in cursor.description]
+
+# 4. Check if data was actually returned
+if not rows:
+    print("Warning: No data returned from the database query.")
+else:
+    # 5. Pivot rows into column arrays (required by PyArrow tables)
+    column_data = list(zip(*rows))
+    
+    # 6. Create the PyArrow Table and write to Parquet
+    pa_table = pa.Table.from_arrays(column_data, names=columns)
+    pq.write_table(pa_table, '//dphcifs/APDE-CDIP/Mcaid-Mcare/testing/test/output_data.parquet')
+    print(f"Successfully exported {len(rows)} rows.")
+
+# 7. Always close your connections
 cursor.close()
 conn.close()
+#############################
+
+

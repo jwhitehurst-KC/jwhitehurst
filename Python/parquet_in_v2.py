@@ -32,7 +32,7 @@ PARQUET_DIR = r"//dphcifs/APDE-CDIP/Mcaid-Mcare/testing/v2_hhsaw"
 SERVER = "kcitazrhpasqlprp16.azds.kingcounty.gov"
 DATABASE = "hhs_analytics_workspace"
 SCHEMA = "jwhitehurst"
-TABLE = "parquet_test_pyodbc"
+TABLE = "parquet_python_pyodbc"
 DRIVER = "{ODBC Driver 17 for SQL Server}"
 
 # ============================================================
@@ -82,39 +82,88 @@ def optimize_batch_size(prev_batch_size, last_duration, target_seconds=1.0):
 # ============================================================
 
 def convert_types_for_sql(df: pd.DataFrame, sql_colinfo: dict):
+
     for col in df.columns:
+
         if col not in sql_colinfo:
             continue
 
+        sql_type, maxlen = sql_colinfo[col]
         series = df[col]
-        maxlen = sql_colinfo[col]
-        dtype = str(series.dtype).lower()
 
-        if "bool" in dtype:
-            df[col] = series.astype("Int64").fillna(0)
+        # -------------------------------
+        # BIT
+        # -------------------------------
+        if sql_type == "bit":
+            df[col] = pd.to_numeric(series, errors="coerce").fillna(0).astype("Int64")
+            df[col] = df[col].where(df[col].notna(), None)
+            continue
 
-        elif "int" in dtype:
-            df[col] = series.astype("Int64")
+        # -------------------------------
+        # INTEGER TYPES
+        # -------------------------------
+        if sql_type in ("bigint", "int", "smallint", "tinyint"):
+            s = pd.to_numeric(series, errors="coerce")
 
-        elif "float" in dtype:
-            df[col] = series.astype(float)
+            # Remove invalid numbers
+            s = s.replace([np.inf, -np.inf], np.nan)
 
-        elif "string" in dtype or "object" in dtype:
-            df[col] = series.astype(str).str.strip()
-            if maxlen and maxlen > 0:
-                df[col] = df[col].str.slice(0, maxlen)
+            # Convert to integer (nullable)
+            df[col] = s.astype("Int64")
 
-        elif "date" in dtype:
-            df[col] = pd.to_datetime(series).dt.strftime("%Y-%m-%d")
+            # NULLify invalid values
+            df[col] = df[col].where(df[col].notna(), None)
+            continue
 
-        elif "timestamp" in dtype:
-            df[col] = pd.to_datetime(series).dt.strftime("%Y-%m-%d %H:%M:%S")
+        # -------------------------------
+        # FLOAT / REAL
+        # -------------------------------
+        if sql_type in ("float", "real"):
+            s = pd.to_numeric(series, errors="coerce")
+            s = s.replace([np.inf, -np.inf], np.nan)
+            df[col] = s.where(s.notna(), None)
+            continue
 
-        elif "decimal" in dtype:
-            df[col] = series.astype(str)
+        # -------------------------------
+        # DECIMAL / NUMERIC
+        # KEEP AS STRING (prevents float overflow)
+        # -------------------------------
+        if "decimal" in sql_type or "numeric" in sql_type:
+            s = series.astype(str)
+            s = s.str.replace(r"[^0-9.\-]", "", regex=True)
+            df[col] = s.replace({"": None})
+            continue
 
-        else:
-            df[col] = series.astype(str)
+        # -------------------------------
+        # DATE
+        # -------------------------------
+        if sql_type in ("date",):
+            s = pd.to_datetime(series, errors="coerce").dt.strftime("%Y-%m-%d")
+            df[col] = s.where(s.notna(), None)
+            continue
+
+        # -------------------------------
+        # DATETIME / DATETIME2
+        # -------------------------------
+        if sql_type in ("datetime", "datetime2", "smalldatetime"):
+            s = pd.to_datetime(series, errors="coerce").dt.strftime("%Y-%m-%d %H:%M:%S")
+            df[col] = s.where(s.notna(), None)
+            continue
+
+        # -------------------------------
+        # VARCHAR / NVARCHAR
+        # -------------------------------
+        if "varchar" in sql_type or "nvarchar" in sql_type:
+            s = series.astype(str).str.strip()
+            if maxlen and isinstance(maxlen, int) and maxlen > 0:
+                s = s.str.slice(0, maxlen)
+            df[col] = s.replace({"": None})
+            continue
+
+        # -------------------------------
+        # FALLBACK
+        # -------------------------------
+        df[col] = series.astype(str).replace({"": None})
 
     return df
 
@@ -240,7 +289,16 @@ def process_file(file_path, schema, table):
         params = list(df.itertuples(index=False, name=None))
 
         t0 = time.time()
-        safe_insert(cursor, insert_query, params)
+        try:
+            safe_insert(cursor, insert_query, params)
+        except Exception as e:
+            print("Error inserting batch for file:", file_path)
+            print("Columns:", df.columns.tolist())
+
+            # print rows that contain extremely large values
+            print(df.apply(lambda x: x.astype(str).str.len().max()))
+
+            raise
         t1 = time.time()
 
         batch_duration = t1 - t0

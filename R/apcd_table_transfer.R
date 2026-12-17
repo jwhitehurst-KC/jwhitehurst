@@ -65,3 +65,22 @@ for(table in tables) {
 
 
 
+library('apde.connect')
+library('DBI')
+
+con = apde.connect::connect('inthealth_edw')
+n = 1000
+tmp = data.frame(1:n, sample(OlsonNames(), n, replace = T))
+
+# try on hhsaw
+con2 = apde.connect::connect('hhsaw')
+system.time({
+  dbWriteTable(con2, '#tmp', tmp, overwrite = T)
+})
+
+system.time({
+  dbWriteTable(con, '#tmp', tmp, overwrite = T)
+})
+
+
+ 
